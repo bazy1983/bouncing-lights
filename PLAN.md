@@ -150,7 +150,7 @@ bouncing-lights/
 ├── firmware/            PlatformIO project (see firmware/README.md)
 │   ├── include/config.h pins, limits, Wi-Fi name
 │   ├── src/             motion engine, LED effects, servo bus, web/API
-│   ├── data/www/        web UI (HTML/CSS/JS) → LittleFS
+│   ├── data/www/        web UI (index.html) + 3D simulator (sim.html) → LittleFS
 │   └── platformio.ini
 ├── hardware/
 │   ├── cad/             unit housing, stick hub, ball cap, controller box (STEP/STL)

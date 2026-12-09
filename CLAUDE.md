@@ -38,6 +38,7 @@ A physical kinetic light installation. No code yet; the plan is still in progres
 - Motion is shaped in firmware: cosine ease, 50 Hz sync-write, slew-limited. The servos' own speed/acc are set to 0 (unlimited).
 - Web page files go in `firmware/data/www/`, so they're served from `/www/` and `settings.json` is never exposed. The page must stay dependency-free (no CDN): phones connect to the ESP32's access point, which has no internet.
 - `uploadfs` wipes saved settings. Mention this whenever telling the user to run it.
+- `firmware/data/www/sim.html` is a 3D simulator that mirrors the firmware's motion profile (`Motion.cpp`) and light effects (`Lights.cpp`). **Any change to motion or light maths, constants or modes must be made in both places.** The settings JSON keys are shared between the firmware, `index.html` and `sim.html`.
 - After changing firmware, run `pio run` to confirm it compiles. The web page can be tested in a browser against a mock of the JSON API.
 
 ## Instructions

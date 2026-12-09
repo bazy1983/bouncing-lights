@@ -47,6 +47,18 @@ Servo IDs are `FIRST_SERVO_ID + unit index` (unit 1 = ID 1).
 | `src/Web.*` | Wi-Fi AP (+ optional home Wi-Fi), captive portal, mDNS, OTA, JSON API |
 | `src/main.cpp` | Wiring it together; runs servo-bus jobs (scan, change ID) from the main loop |
 | `data/www/index.html` | The phone web page (no external dependencies) |
+| `data/www/sim.html` | 3D lights simulator (see below) |
+
+## Simulator
+
+`data/www/sim.html` draws the units in 3D and runs **the same motion and light maths as the firmware** (`Motion.cpp`, `Lights.cpp`) at the same 50 Hz tick, with the same slew limit. Use it to design patterns without hardware.
+
+- **Standalone:** open the file in any browser. It starts with 8 demo units.
+- **On the controller:** open `http://bouncinglights.local/sim.html`, or tap *Simulator* on the main page. It loads the controller's settings. *Send to controller* applies the pattern you designed (modes, timing, angles, colours, unit count) without touching calibration, Wi-Fi or Start/Stop.
+- Controls: play/pause, restart, speed ¼×–4×, camera presets (angled, along chain, front, top), drag to orbit, scroll or pinch to zoom.
+- Not time-locked to the real units. Rainbow hues are a close approximation of FastLED's.
+
+When you change the motion or light maths in the firmware, update the copy in `sim.html` too.
 
 **Threading:** the web server runs in its own task. Shared state is guarded by `app.lock`, and only the main loop talks on the servo bus. Web requests queue bus jobs.
 

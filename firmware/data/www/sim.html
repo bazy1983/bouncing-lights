@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lights Simulator</title>
+<!--
+  Bouncing Lights simulator. Runs the same motion + light maths as the firmware
+  (src/Motion.cpp, src/Lights.cpp) at the same 50 Hz tick, and draws the units in 3D.
+  Works standalone (open the file) or served by the controller, where it can load
+  the controller's settings and send a designed pattern back.
+  Keep the maths here in step with the firmware when either changes.
+-->
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #fff; --text: #1d1d1f; --muted: #6b6b70;
+    --line: #e2e0db; --accent: #e07a1f; --warn: #b5541c; --scene: #0b0d12;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151516; --card: #1f1f21; --text: #ececee; --muted: #9a9aa0;
+            --line: #333336; --accent: #f08c34; --warn: #f0a060; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  header { max-width: 1280px; margin: auto; padding: 18px 16px 6px;
+           display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { font-size: 20px; margin: 0; }
+  header a { color: var(--accent); text-decoration: none; font-weight: 600; }
+  .layout { max-width: 1280px; margin: auto; padding: 0 16px 32px;
+            display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; }
+  .stage { position: sticky; top: 12px; align-self: start; }
+  canvas { display: block; width: 100%; height: min(64vh, 580px); border-radius: 12px;
+           background: var(--scene); touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  .toolbar .sep { flex: 1; }
+  .readout { margin-top: 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .readout .warn { color: var(--warn); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+            padding: 14px 16px; margin: 0 0 12px; }
+  h2 { font-size: 13px; margin: 0 0 8px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  label.row { display: grid; grid-template-columns: 96px 1fr 52px; align-items: center; gap: 8px; margin: 7px 0; font-size: 14px; }
+  label.row .val { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  select { width: 100%; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line);
+           background: var(--bg); color: var(--text); font: inherit; font-size: 14px; }
+  input[type=color] { width: 40px; height: 28px; border: none; background: none; padding: 0; }
+  button { font: inherit; font-size: 14px; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line);
+           background: var(--card); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.on { border-color: var(--accent); color: var(--accent); }
+  .colors { display: flex; flex-wrap: wrap; gap: 6px; }
+  .colors label { display: flex; flex-direction: column; align-items: center; font-size: 11px; color: var(--muted); }
+  .muted { color: var(--muted); font-size: 13px; margin: 6px 0; }
+  #ctrl { display: none; }
+  #toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: var(--text);
+           color: var(--bg); padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: .92; }
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .stage { position: static; }
+    canvas { height: 48vh; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Lights Simulator</h1>
+  <a href="index.html" id="backLink">Controller →</a>
+</header>
+
+<div class="layout">
+  <div class="stage">
+    <canvas id="scene" aria-label="3D simulation of the bouncing light units"></canvas>
+    <div class="toolbar">
+      <button id="playBtn" class="primary">Pause</button>
+      <button id="restartBtn">Restart</button>
+      <select id="speed" style="width:auto">
+        <option value="0.25">¼×</option><option value="0.5">½×</option>
+        <option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+      </select>
+      <span class="sep"></span>
+      <button data-view="angled" class="on">Angled</button>
+      <button data-view="along">Along chain</button>
+      <button data-view="front">Front</button>
+      <button data-view="top">Top</button>
+    </div>
+    <div class="readout" id="readout"></div>
+    <p class="muted">Drag to orbit, scroll or pinch to zoom.</p>
+  </div>
+
+  <div>
+    <section id="ctrl">
+      <h2>Controller</h2>
+      <p class="muted">Connected. The simulator isn't time-locked to the real units: it previews the pattern, not the exact moment.</p>
+      <div class="toolbar">
+        <button id="loadBtn">Load its settings</button>
+        <button id="sendBtn" class="primary">Send to controller</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Motion</h2>
+      <label class="row">Mode
+        <select data-key="motionMode">
+          <option value="sync">Sync</option>
+          <option value="wave">Wave</option>
+          <option value="alternate">Alternate</option>
+          <option value="rolling">Rolling</option>
+          <option value="random">Random</option>
+        </select><span></span></label>
+      <label class="row">Swing <input type="range" data-key="swingMs" min="1500" max="10000" step="100"><span class="val" data-fmt="s"></span></label>
+      <label class="row">Pause <input type="range" data-key="pauseMs" min="0" max="10000" step="100"><span class="val" data-fmt="s"></span></label>
+      <label class="row">Wave delay <input type="range" data-key="waveDelayMs" min="0" max="3000" step="50"><span class="val" data-fmt="s"></span></label>
+      <label class="row">Side A <input type="range" data-key="angleA" min="-95" max="0" step="1"><span class="val" data-fmt="deg"></span></label>
+      <label class="row">Side B <input type="range" data-key="angleB" min="0" max="95" step="1"><span class="val" data-fmt="deg"></span></label>
+      <label class="row">Units <input type="range" data-key="unitCount" min="1" max="16" step="1"><span class="val"></span></label>
+    </section>
+
+    <section>
+      <h2>Lights</h2>
+      <label class="row">Mode
+        <select data-key="lightMode">
+          <option value="solid">Solid (A)</option>
+          <option value="perUnit">Per unit</option>
+          <option value="rainbow">Rainbow</option>
+          <option value="angle">Follow angle A→B</option>
+          <option value="flash">Flash B at ends</option>
+        </select><span></span></label>
+      <label class="row">Brightness <input type="range" data-key="brightness" min="0" max="255" step="1"><span class="val"></span></label>
+      <label class="row">Colour A <input type="color" data-key="colorA"><span></span></label>
+      <label class="row">Colour B <input type="color" data-key="colorB"><span></span></label>
+      <p class="muted">Per-unit colours <button id="shuffleBtn" style="margin-left:6px">Spread hues</button></p>
+      <div id="unitColors" class="colors"></div>
+    </section>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+// ---- Constants mirrored from firmware/include/config.h & src/*.cpp ----
+const MAX_UNITS = 16;
+const CONTROL_MS = 20;          // CONTROL_PERIOD_MS
+const MAX_SLEW = 200;           // MAX_SLEW_DEG_PER_S
+const FLASH_FADE_MS = 700;      // Lights.cpp
+// Physical model (metres)
+const SPACING = 0.5, STICK = 0.25, BALL_R = 0.02, HOUSING = 0.06;
+
+const $ = (s) => document.querySelector(s);
+
+function defaultUnits() {
+  return Array.from({ length: MAX_UNITS }, (_, i) => ({ centerOffset: 0, reversed: false, color: hueHex(i / MAX_UNITS) }));
+}
+let S = {
+  running: true, motionMode: 'wave', swingMs: 3000, pauseMs: 2000, waveDelayMs: 300,
+  angleA: -90, angleB: 90, unitCount: 8, lightMode: 'angle', brightness: 200, pixelsPerUnit: 1,
+  colorA: '#FF6000', colorB: '#0040FF', units: defaultUnits(),
+};
+
+// ---- Simulation state (Motion.cpp) ----
+const sim = {
+  t: 0, acc: 0, playing: true, speed: 1,
+  current: new Array(MAX_UNITS).fill(0),
+  atEnd: new Array(MAX_UNITS).fill(false),
+  arrived: new Array(MAX_UNITS).fill(-1e9),
+  randomOffset: new Array(MAX_UNITS).fill(0),
+};
+function rerollRandom() { for (let i = 0; i < MAX_UNITS; i++) sim.randomOffset[i] = Math.floor(Math.random() * 1000) / 1000; }
+
+const easeInOut = (x) => 0.5 - 0.5 * Math.cos(Math.PI * x);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+function profile(i, t) {
+  const swing = S.swingMs, pause = S.pauseMs, cycle = 2 * (swing + pause);
+  let offset = 0;
+  if (S.motionMode === 'wave') offset = i * S.waveDelayMs;
+  else if (S.motionMode === 'rolling') offset = cycle * i / S.unitCount;
+  else if (S.motionMode === 'random') offset = cycle * sim.randomOffset[i];
+  let tt = (t - offset) % cycle;
+  if (tt < 0) tt += cycle;
+  let p;
+  if (tt < swing) p = easeInOut(tt / swing);
+  else if (tt < swing + pause) p = 1;
+  else if (tt < 2 * swing + pause) p = 1 - easeInOut((tt - swing - pause) / swing);
+  else p = 0;
+  if (S.motionMode === 'alternate' && i % 2) p = 1 - p;
+  return p;
+}
+
+function tick() {
+  sim.t += CONTROL_MS;
+  const maxStep = MAX_SLEW * CONTROL_MS / 1000;
+  for (let i = 0; i < S.unitCount; i++) {
+    const p = profile(i, sim.t);
+    const target = S.angleA + (S.angleB - S.angleA) * p;
+    const atEnd = p <= 0.001 || p >= 0.999;
+    if (atEnd && !sim.atEnd[i]) sim.arrived[i] = sim.t;
+    sim.atEnd[i] = atEnd;
+    sim.current[i] += clamp(target - sim.current[i], -maxStep, maxStep);
+  }
+}
+
+function restart() {
+  sim.t = 0; sim.acc = 0;
+  for (let i = 0; i < MAX_UNITS; i++) {
+    sim.current[i] = S.angleA + (S.angleB - S.angleA) * profile(i, 0);
+    sim.atEnd[i] = false; sim.arrived[i] = -1e9;
+  }
+}
+
+// ---- Colour (Lights.cpp) ----
+function hexToRgb(h) { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+function hueHex(f) { const [r, g, b] = hsv(f * 255); return '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join(''); }
+// FastLED-style hue 0..255 → RGB (approximation of hsv2rgb_rainbow)
+function hsv(h) {
+  const x = ((h % 256) + 256) % 256 / 256 * 6, k = (n) => (n + x) % 6;
+  const f = (n) => 255 * (1 - Math.max(0, Math.min(k(n), 4 - k(n), 1)));
+  return [f(5), f(3), f(1)].map(Math.round);
+}
+const blend = (a, b, amt) => a.map((v, i) => v + (b[i] - v) * amt / 255);
+function position01(i) {
+  const span = S.angleB - S.angleA;
+  return Math.abs(span) < 1 ? 0 : clamp((sim.current[i] - S.angleA) / span, 0, 1);
+}
+function unitColor(i) {
+  switch (S.lightMode) {
+    case 'perUnit': return hexToRgb(S.units[i].color);
+    case 'rainbow': return hsv((Math.floor(i * 256 / S.unitCount) + Math.floor(sim.t / 40)) & 255);
+    case 'angle': return blend(hexToRgb(S.colorA), hexToRgb(S.colorB), Math.floor(position01(i) * 255));
+    case 'flash': {
+      const age = sim.t - sim.arrived[i];
+      if (age >= FLASH_FADE_MS) return hexToRgb(S.colorA);
+      return blend(hexToRgb(S.colorB), hexToRgb(S.colorA), Math.floor(age * 255 / FLASH_FADE_MS));
+    }
+    default: return hexToRgb(S.colorA);
+  }
+}
+
+// ---- 3D rendering ----
+const canvas = $('#scene'), ctx = canvas.getContext('2d');
+const cam = { yaw: 0.6, pitch: 0.3, zoom: 1 };
+const VIEWS = { angled: [0.6, 0.3], along: [Math.PI / 2, 0.1], front: [0.0001, 0.22], top: [0.0001, 1.45] };
+
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const l = Math.hypot(...a); return a.map((v) => v / l); };
+
+function camera(W, H) {
+  const span = (S.unitCount - 1) * SPACING;
+  // Pull back on portrait screens so the whole line still fits the width.
+  const dist = cam.zoom * (0.9 + span * 0.8) * Math.max(1, 1.55 * H / W);
+  const target = [0, 0, 0.14];
+  const cp = Math.cos(cam.pitch);
+  const pos = [target[0] + dist * Math.sin(cam.yaw) * cp, target[1] - dist * Math.cos(cam.yaw) * cp, target[2] + dist * Math.sin(cam.pitch)];
+  const f = norm(sub(target, pos)), r = norm(cross(f, [0, 0, 1])), u = cross(r, f);
+  const focal = Math.min(W, H) * 1.25;
+  return (p) => {
+    const d = sub(p, pos), z = dot(d, f);
+    if (z < 0.05) return null;
+    return { x: W / 2 + focal * dot(d, r) / z, y: H / 2 - focal * dot(d, u) / z, z, s: focal / z };
+  };
+}
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(canvas.clientWidth * dpr);
+  canvas.height = Math.round(canvas.clientHeight * dpr);
+}
+new ResizeObserver(resize).observe(canvas);
+
+function line(P, a, b) {
+  const pa = P(a), pb = P(b);
+  if (!pa || !pb) return;
+  ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+}
+
+function draw() {
+  const dpr = window.devicePixelRatio || 1;
+  const W = canvas.width / dpr, H = canvas.height / dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#0b0d12';
+  ctx.fillRect(0, 0, W, H);
+  const P = camera(W, H);
+  const n = S.unitCount, x0 = -(n - 1) * SPACING / 2;
+
+  // ground grid
+  const gx = (n - 1) * SPACING / 2 + 0.5, gy = 0.6;
+  ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.lineWidth = 1;
+  for (let x = -Math.ceil(gx / 0.25) * 0.25; x <= gx + 1e-6; x += 0.25) line(P, [x, -gy, 0], [x, gy, 0]);
+  for (let y = -gy; y <= gy + 1e-6; y += 0.25) line(P, [-gx, y, 0], [gx, y, 0]);
+
+  // units far → near
+  const units = [];
+  for (let i = 0; i < n; i++) {
+    const x = x0 + i * SPACING, pv = P([x, 0, HOUSING]);
+    if (pv) units.push({ i, x, z: pv.z });
+  }
+  units.sort((a, b) => b.z - a.z);
+
+  const glows = [];
+  for (const { i, x } of units) {
+    const a = sim.current[i] * Math.PI / 180;
+    const pivot = [x, 0, HOUSING];
+    const tipR = STICK, ballR = STICK + BALL_R;
+    const tip = [x, Math.sin(a) * tipR, HOUSING + Math.cos(a) * tipR];
+    const ball = [x, Math.sin(a) * ballR, HOUSING + Math.cos(a) * ballR];
+
+    // swing range arc
+    ctx.strokeStyle = 'rgba(255,255,255,0.10)'; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    for (let k = 0; k <= 24; k++) {
+      const aa = (S.angleA + (S.angleB - S.angleA) * k / 24) * Math.PI / 180;
+      const q = P([x, Math.sin(aa) * ballR, HOUSING + Math.cos(aa) * ballR]);
+      if (q) k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y);
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+
+    // housing (box)
+    const h = HOUSING / 2, corners = [];
+    for (const dx of [-h, h]) for (const dy of [-h, h]) corners.push([[x + dx, dy, 0], [x + dx, dy, HOUSING]]);
+    ctx.fillStyle = '#2a2d35'; ctx.strokeStyle = '#3d414c';
+    const top = [[-h, -h], [h, -h], [h, h], [-h, h]].map(([dx, dy]) => P([x + dx, dy, HOUSING]));
+    const bot = [[-h, -h], [h, -h], [h, h], [-h, h]].map(([dx, dy]) => P([x + dx, dy, 0]));
+    if (top.every(Boolean) && bot.every(Boolean)) {
+      for (let k = 0; k < 4; k++) {
+        const k2 = (k + 1) % 4;
+        ctx.beginPath(); ctx.moveTo(bot[k].x, bot[k].y); ctx.lineTo(bot[k2].x, bot[k2].y);
+        ctx.lineTo(top[k2].x, top[k2].y); ctx.lineTo(top[k].x, top[k].y); ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
+      ctx.beginPath(); top.forEach((q, k) => k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.closePath();
+      ctx.fillStyle = '#353944'; ctx.fill(); ctx.stroke();
+    }
+
+    // stick
+    const pp = P(pivot), pt = P(tip);
+    if (pp && pt) {
+      ctx.strokeStyle = '#b5895a'; ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(1.5, 0.008 * (pp.s + pt.s) / 2);
+      ctx.beginPath(); ctx.moveTo(pp.x, pp.y); ctx.lineTo(pt.x, pt.y); ctx.stroke();
+    }
+
+    // ball
+    const pb = P(ball);
+    if (pb) {
+      const k = S.brightness / 255;
+      const c = unitColor(i).map((v) => v * k);
+      const lum = Math.max(...c) / 255;
+      const base = [46, 46, 50];
+      const body = base.map((v, j) => Math.round(v + (c[j] - v) * Math.min(1, lum * 1.4)));
+      const core = body.map((v) => Math.round(v + (255 - v) * lum * 0.55));
+      const r = Math.max(2, BALL_R * pb.s);
+      const g = ctx.createRadialGradient(pb.x - r * 0.3, pb.y - r * 0.3, r * 0.1, pb.x, pb.y, r);
+      g.addColorStop(0, `rgb(${core})`); g.addColorStop(1, `rgb(${body})`);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(pb.x, pb.y, r, 0, Math.PI * 2); ctx.fill();
+      if (lum > 0.02) glows.push({ x: pb.x, y: pb.y, r, c, lum });
+    }
+  }
+
+  // additive glow
+  ctx.globalCompositeOperation = 'lighter';
+  for (const { x, y, r, c, lum } of glows) {
+    const R = r * 7;
+    const g = ctx.createRadialGradient(x, y, r * 0.5, x, y, R);
+    g.addColorStop(0, `rgba(${c.map(Math.round)},${0.55 * lum + 0.15})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function updateReadout() {
+  const cycle = 2 * (S.swingMs + S.pauseMs) / 1000;
+  const peak = Math.PI / 2 * Math.abs(S.angleB - S.angleA) / (S.swingMs / 1000);
+  let txt = `t ${(sim.t / 1000).toFixed(1)} s · cycle ${cycle.toFixed(1)} s · peak speed ${peak.toFixed(0)}°/s`;
+  if (peak > MAX_SLEW) txt += ` · <span class="warn">above the ${MAX_SLEW}°/s limit, so moves will be slower than set</span>`;
+  $('#readout').innerHTML = txt;
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(1000, now - last); last = now;
+  if (sim.playing) {
+    sim.acc += dt * sim.speed;
+    while (sim.acc >= CONTROL_MS) { tick(); sim.acc -= CONTROL_MS; }
+  }
+  draw();
+  updateReadout();
+  requestAnimationFrame(frame);
+}
+
+// ---- Camera interaction ----
+const pointers = new Map();
+let pinchDist = 0;
+canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); pointers.set(e.pointerId, [e.clientX, e.clientY]); });
+canvas.addEventListener('pointerup', (e) => { pointers.delete(e.pointerId); pinchDist = 0; });
+canvas.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); pinchDist = 0; });
+canvas.addEventListener('pointermove', (e) => {
+  if (!pointers.has(e.pointerId)) return;
+  const [px, py] = pointers.get(e.pointerId);
+  pointers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (pinchDist) cam.zoom = clamp(cam.zoom * pinchDist / d, 0.3, 3);
+    pinchDist = d;
+    return;
+  }
+  cam.yaw -= (e.clientX - px) * 0.008;
+  cam.pitch = clamp(cam.pitch + (e.clientY - py) * 0.006, -0.05, 1.45);
+  setView(null);
+});
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); cam.zoom = clamp(cam.zoom * Math.exp(e.deltaY * 0.001), 0.3, 3); }, { passive: false });
+
+function setView(name) {
+  document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === name));
+  if (name) [cam.yaw, cam.pitch] = VIEWS[name];
+}
+document.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => setView(b.dataset.view));
+
+// ---- Controls ----
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2000);
+}
+function fmt(el, v) {
+  if (el.dataset.fmt === 's') return (v / 1000).toFixed(1) + ' s';
+  if (el.dataset.fmt === 'deg') return v + '°';
+  return v;
+}
+function render() {
+  document.querySelectorAll('[data-key]').forEach((el) => {
+    const v = S[el.dataset.key];
+    el.value = typeof v === 'string' ? v.toLowerCase() : v;
+    const out = el.parentElement.querySelector('.val');
+    if (out) out.textContent = fmt(out, el.value);
+  });
+  const uc = $('#unitColors');
+  uc.innerHTML = '';
+  for (let i = 0; i < S.unitCount; i++) {
+    const l = document.createElement('label'), c = document.createElement('input');
+    c.type = 'color'; c.value = S.units[i].color.toLowerCase();
+    c.addEventListener('input', () => { S.units[i].color = c.value; });
+    l.append(c, document.createTextNode(i + 1));
+    uc.append(l);
+  }
+}
+document.querySelectorAll('[data-key]').forEach((el) => {
+  el.addEventListener('input', () => {
+    const key = el.dataset.key;
+    let v = el.type === 'range' ? +el.value : el.value;
+    S[key] = v;
+    if (key === 'motionMode') rerollRandom();  // as Motion::onSettingsChanged()
+    const out = el.parentElement.querySelector('.val');
+    if (out) out.textContent = fmt(out, v);
+    if (key === 'unitCount') render();
+  });
+});
+$('#shuffleBtn').onclick = () => {
+  const off = Math.random();
+  for (let i = 0; i < MAX_UNITS; i++) S.units[i].color = hueHex((off + i / S.unitCount) % 1);
+  render();
+};
+$('#playBtn').onclick = () => {
+  sim.playing = !sim.playing;
+  $('#playBtn').textContent = sim.playing ? 'Pause' : 'Play';
+};
+$('#restartBtn').onclick = () => { rerollRandom(); restart(); };
+$('#speed').onchange = (e) => { sim.speed = +e.target.value; };
+
+// ---- Controller link (only when this page is served by the ESP32) ----
+const PATTERN_KEYS = ['motionMode', 'swingMs', 'pauseMs', 'waveDelayMs', 'angleA', 'angleB', 'unitCount',
+                      'lightMode', 'brightness', 'colorA', 'colorB'];
+async function loadFromController(quiet) {
+  const r = await fetch('/api/settings', { signal: AbortSignal.timeout(2000) });
+  if (!r.ok) throw new Error(r.status);
+  const s = await r.json();
+  for (const k of PATTERN_KEYS) if (k in s) S[k] = s[k];
+  if (Array.isArray(s.units)) s.units.forEach((u, i) => { if (i < MAX_UNITS && u.color) S.units[i].color = u.color; });
+  rerollRandom(); restart(); render();
+  if (!quiet) toast('Loaded the controller’s settings');
+}
+$('#loadBtn').onclick = () => loadFromController(false).catch((e) => toast('Load failed: ' + e.message));
+$('#sendBtn').onclick = async () => {
+  // Pattern only: calibration (centerOffset/reversed), Wi-Fi and run state stay as they are.
+  const body = {};
+  for (const k of PATTERN_KEYS) body[k] = S[k];
+  body.units = S.units.map((u) => ({ color: u.color }));
+  try {
+    const r = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(r.status);
+    toast('Sent to the controller');
+  } catch (e) { toast('Send failed: ' + e.message); }
+};
+
+(async () => {
+  rerollRandom(); restart(); render(); resize();
+  requestAnimationFrame(frame);
+  if (location.protocol === 'file:') { $('#backLink').style.display = 'none'; return; }
+  try { await loadFromController(true); $('#ctrl').style.display = 'block'; }
+  catch (e) { $('#backLink').style.display = 'none'; }
+})();
+</script>
+</body>
+</html>
