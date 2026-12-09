@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bouncing Lights</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #fff; --text: #1d1d1f; --muted: #6b6b70;
+    --line: #e2e0db; --accent: #e07a1f; --ok: #2e9b57; --bad: #c8412c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151516; --card: #1f1f21; --text: #ececee; --muted: #9a9aa0;
+            --line: #333336; --accent: #f08c34; --ok: #4cc47a; --bad: #ef6b55; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 18px 16px 6px; max-width: 720px; margin: auto;
+           display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { font-size: 20px; margin: 0; }
+  main { max-width: 720px; margin: auto; padding: 0 16px 40px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+            padding: 14px 16px; margin: 12px 0; }
+  h2 { font-size: 15px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  label.row { display: grid; grid-template-columns: 130px 1fr auto; align-items: center; gap: 10px; margin: 8px 0; }
+  label.row span.val { min-width: 52px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  select, input[type=text], input[type=password], input[type=number] {
+    width: 100%; padding: 7px 8px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); font: inherit; }
+  input[type=color] { width: 48px; height: 32px; border: none; background: none; padding: 0; }
+  button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line);
+           background: var(--bg); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .units { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+  .unit { border: 1px solid var(--line); border-radius: 10px; padding: 8px; font-size: 12px; }
+  .unit b { font-size: 13px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+  .on { background: var(--ok); } .off { background: var(--bad); }
+  .muted { color: var(--muted); font-size: 13px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .colors { display: flex; flex-wrap: wrap; gap: 8px; }
+  .colors label { display: flex; flex-direction: column; align-items: center; font-size: 11px; color: var(--muted); }
+  #toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: var(--text);
+           color: var(--bg); padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; }
+  #toast.show { opacity: .92; }
+  @media (max-width: 480px) { label.row { grid-template-columns: 100px 1fr auto; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Bouncing Lights</h1>
+  <button id="runBtn" class="primary">…</button>
+</header>
+<main>
+  <section>
+    <h2>Units</h2>
+    <div id="units" class="units"></div>
+    <p id="net" class="muted"></p>
+  </section>
+
+  <section>
+    <h2>Motion</h2>
+    <label class="row">Mode
+      <select data-key="motionMode">
+        <option value="sync">Sync — all together</option>
+        <option value="wave">Wave — one after another</option>
+        <option value="alternate">Alternate — odd/even opposite</option>
+        <option value="rolling">Rolling — spread over the cycle</option>
+        <option value="random">Random</option>
+      </select><span></span></label>
+    <label class="row">Swing time <input type="range" data-key="swingMs" min="1500" max="10000" step="100"><span class="val" data-fmt="s"></span></label>
+    <label class="row">Pause <input type="range" data-key="pauseMs" min="0" max="10000" step="100"><span class="val" data-fmt="s"></span></label>
+    <label class="row">Wave delay <input type="range" data-key="waveDelayMs" min="0" max="3000" step="50"><span class="val" data-fmt="s"></span></label>
+    <label class="row">Side A angle <input type="range" data-key="angleA" min="-95" max="0" step="1"><span class="val" data-fmt="deg"></span></label>
+    <label class="row">Side B angle <input type="range" data-key="angleB" min="0" max="95" step="1"><span class="val" data-fmt="deg"></span></label>
+    <label class="row">Units <input type="range" data-key="unitCount" min="1" max="16" step="1"><span class="val"></span></label>
+  </section>
+
+  <section>
+    <h2>Lights</h2>
+    <label class="row">Mode
+      <select data-key="lightMode">
+        <option value="solid">Solid — colour A</option>
+        <option value="perUnit">Per unit colours</option>
+        <option value="rainbow">Rainbow</option>
+        <option value="angle">Follow angle — A → B</option>
+        <option value="flash">Flash B at each end</option>
+      </select><span></span></label>
+    <label class="row">Brightness <input type="range" data-key="brightness" min="0" max="255" step="1"><span class="val"></span></label>
+    <label class="row">Pixels / unit <input type="range" data-key="pixelsPerUnit" min="1" max="3" step="1"><span class="val"></span></label>
+    <label class="row">Colour A <input type="color" data-key="colorA"><span></span></label>
+    <label class="row">Colour B <input type="color" data-key="colorB"><span></span></label>
+    <p class="muted">Per-unit colours:</p>
+    <div id="unitColors" class="colors"></div>
+  </section>
+
+  <section>
+    <h2>Calibrate a unit</h2>
+    <p class="muted">Stop the motion first. Pick a unit, set the angle to 0 and nudge the
+      offset until the stick is exactly upright. Then check ±90° and tick “Reversed” if it swings the wrong way.</p>
+    <label class="row">Unit <select id="calUnit"></select><span></span></label>
+    <label class="row">Angle <input type="range" id="calAngle" min="-95" max="95" step="1" value="0"><span class="val" id="calAngleVal">0°</span></label>
+    <label class="row">Upright offset <input type="range" id="calOffset" min="-300" max="300" step="1"><span class="val" id="calOffsetVal"></span></label>
+    <label class="row">Reversed <input type="checkbox" id="calRev"><span></span></label>
+  </section>
+
+  <section>
+    <h2>Servo setup</h2>
+    <p class="muted">New STS3215 servos all ship as ID 1. Connect <b>one servo at a time</b>,
+      scan, then give it its unit's ID (unit 1 → ID 1, unit 2 → ID 2, …).</p>
+    <div class="btns">
+      <button id="scanBtn">Scan bus</button>
+    </div>
+    <label class="row">Change ID <input type="number" id="idFrom" min="0" max="253" placeholder="from"><input type="number" id="idTo" min="1" max="253" placeholder="to"></label>
+    <div class="btns"><button id="idBtn">Change ID</button></div>
+    <p id="jobOut" class="muted"></p>
+  </section>
+
+  <section>
+    <h2>Wi-Fi</h2>
+    <p class="muted">Optional: also join your home network (needs a restart). The “BouncingLights” access point always stays on.</p>
+    <label class="row">Network <input type="text" id="ssid" autocomplete="off"><span></span></label>
+    <label class="row">Password <input type="password" id="pass" autocomplete="new-password"><span></span></label>
+    <div class="btns"><button id="wifiBtn">Save Wi-Fi</button></div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+let S = null;            // current settings
+let pending = {};        // changes not yet sent
+let sendTimer = null;
+
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  if (!r.ok) {
+    let msg = r.status + '';
+    try { msg = (await r.json()).error || msg; } catch (e) {}
+    throw new Error(msg);
+  }
+  return r.status === 204 || r.status === 202 ? null : r.json();
+}
+
+function fmt(el, v) {
+  const f = el.dataset.fmt;
+  if (f === 's') return (v / 1000).toFixed(1) + ' s';
+  if (f === 'deg') return v + '°';
+  return v;
+}
+
+function queue(change) {
+  const { units, ...rest } = change;
+  Object.assign(pending, rest);
+  if (units) {  // merge per-unit patches so quick successive edits aren't lost
+    pending.units = pending.units || units.map(() => ({}));
+    units.forEach((u, i) => Object.assign(pending.units[i], u));
+  }
+  clearTimeout(sendTimer);
+  sendTimer = setTimeout(async () => {
+    const body = pending; pending = {};
+    try { S = await api('/api/settings', body); render(); } catch (e) { toast('Error: ' + e.message); }
+  }, 150);
+}
+
+function render() {
+  document.querySelectorAll('[data-key]').forEach((el) => {
+    const v = S[el.dataset.key];
+    if (document.activeElement !== el) el.value = typeof v === 'string' ? v.toLowerCase() : v;
+    const out = el.parentElement.querySelector('.val');
+    if (out) out.textContent = fmt(out, el.value);
+  });
+  const rb = $('#runBtn');
+  rb.textContent = S.running ? 'Stop' : 'Start';
+
+  // per-unit colour pickers
+  const uc = $('#unitColors');
+  if (uc.children.length !== S.unitCount) {
+    uc.innerHTML = '';
+    for (let i = 0; i < S.unitCount; i++) {
+      const l = document.createElement('label');
+      const c = document.createElement('input');
+      c.type = 'color'; c.dataset.unit = i;
+      c.addEventListener('input', () => {
+        const units = S.units.map(() => ({}));
+        units[i] = { color: c.value };
+        queue({ units });
+      });
+      l.append(c, document.createTextNode(i + 1));
+      uc.append(l);
+    }
+  }
+  uc.querySelectorAll('input').forEach((c) => {
+    if (document.activeElement !== c) c.value = S.units[c.dataset.unit].color.toLowerCase();
+  });
+
+  // calibration unit list
+  const cu = $('#calUnit');
+  if (cu.options.length !== S.unitCount) {
+    const prev = cu.value;
+    cu.innerHTML = '';
+    for (let i = 0; i < S.unitCount; i++) cu.add(new Option('Unit ' + (i + 1), i));
+    if (prev && prev < S.unitCount) cu.value = prev;
+  }
+  renderCal();
+  $('#ssid').value = $('#ssid').value || S.staSsid || '';
+}
+
+function renderCal() {
+  const u = S.units[+$('#calUnit').value || 0];
+  if (document.activeElement !== $('#calOffset')) $('#calOffset').value = u.centerOffset;
+  $('#calOffsetVal').textContent = u.centerOffset;
+  $('#calRev').checked = u.reversed;
+}
+
+document.querySelectorAll('[data-key]').forEach((el) => {
+  el.addEventListener('input', () => {
+    let v = el.value;
+    if (el.type === 'range') v = +v;
+    const out = el.parentElement.querySelector('.val');
+    if (out) out.textContent = fmt(out, v);
+    queue({ [el.dataset.key]: v });
+  });
+});
+
+$('#runBtn').onclick = () => queue({ running: !S.running });
+
+function unitPatch(i, patch) {
+  const units = S.units.map(() => ({}));
+  units[i] = patch;
+  queue({ units });
+}
+$('#calUnit').onchange = renderCal;
+$('#calOffset').oninput = (e) => {
+  $('#calOffsetVal').textContent = e.target.value;
+  unitPatch(+$('#calUnit').value, { centerOffset: +e.target.value });
+};
+$('#calRev').onchange = (e) => unitPatch(+$('#calUnit').value, { reversed: e.target.checked });
+$('#calAngle').oninput = async (e) => {
+  $('#calAngleVal').textContent = e.target.value + '°';
+  try { await api('/api/unit/goto', { unit: +$('#calUnit').value, angle: +e.target.value }); }
+  catch (err) { toast(err.message); }
+};
+
+async function runJob(path, body) {
+  $('#jobOut').textContent = 'Working…';
+  try {
+    await api(path, body ?? {});
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      const j = await api('/api/servo/job');
+      if (!j.busy) { showJob(j.result); return; }
+    }
+    $('#jobOut').textContent = 'Timed out';
+  } catch (e) { $('#jobOut').textContent = 'Error: ' + e.message; }
+}
+function showJob(r) {
+  if (r.job === 'scan') $('#jobOut').textContent = r.found.length ? 'Found servo IDs: ' + r.found.join(', ') : 'No servos found';
+  else if (r.job === 'change-id') $('#jobOut').textContent = r.ok ? `ID ${r.from} → ${r.to} done` : 'Failed: ' + (r.error || 'no reply');
+}
+$('#scanBtn').onclick = () => runJob('/api/servo/scan');
+$('#idBtn').onclick = () => runJob('/api/servo/change-id', { from: +$('#idFrom').value, to: +$('#idTo').value });
+
+$('#wifiBtn').onclick = async () => {
+  try {
+    S = await api('/api/settings', { staSsid: $('#ssid').value, staPassword: $('#pass').value });
+    await api('/api/save', {});
+    toast('Saved — restart the controller to connect');
+  } catch (e) { toast('Error: ' + e.message); }
+};
+
+async function pollStatus() {
+  try {
+    const st = await api('/api/status');
+    $('#units').innerHTML = st.units.map((u, i) => `
+      <div class="unit"><b><span class="dot ${u.online ? 'on' : 'off'}"></span>Unit ${i + 1}</b><br>
+      ${u.online ? `${u.angle}° · ${u.temperature}°C<br>${u.voltage.toFixed(1)} V · load ${u.load.toFixed(0)}%`
+                 : `ID ${u.id} offline`}</div>`).join('');
+    $('#net').textContent = 'Access point ' + st.apIp + (st.staConnected ? ' · home Wi-Fi ' + st.staIp : '');
+  } catch (e) { /* controller busy or offline; retry next tick */ }
+  setTimeout(pollStatus, 1000);
+}
+
+(async () => {
+  S = await api('/api/settings');
+  render();
+  pollStatus();
+})();
+</script>
+</body>
+</html>
